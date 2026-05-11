@@ -1,0 +1,90 @@
+# ============================================
+# KUSTOMIZE OVERLAY - BETA Environment
+# ============================================
+# Beta la moi truong DAU TIEN sau khi code duoc merge.
+# Muc dich: Dev/QA tu test feature moi nhat.
+# - Auto deploy khi push len branch develop
+# - Resources nho (tiet kiem chi phi)
+# - Debug log de trace loi
+# - Khong can HA (1 replica du roi)
+#
+# Lenh: kubectl apply -k k8s/overlays/beta
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+# Moi resource se co prefix "beta-"
+namePrefix: beta-
+namespace: demo-app-beta
+
+commonLabels:
+  environment: beta
+  tier: non-production
+
+# Override ConfigMap cho beta
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - APP_ENV=beta
+      - LOG_LEVEL=debug
+      - APP_VERSION=0.0.0-beta
+      # Beta co the tro den DB rieng
+      - DB_HOST=postgres-beta.database.svc.cluster.local
+      - REDIS_HOST=redis-beta.database.svc.cluster.local
+
+patches:
+  # 1 replica la du cho beta
+  - target:
+      kind: Deployment
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+
+  # Tat HPA - khong can autoscale o beta
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: demo-app
+    patch: |
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: demo-app
+
+  # Tat PDB - chi 1 replica thi khong can PDB
+  - target:
+      kind: PodDisruptionBudget
+      name: demo-app
+    patch: |
+      $patch: delete
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: demo-app
+
+  # Ingress: domain beta
+  - target:
+      kind: Ingress
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/rules/0/host
+        value: beta.demo-app.internal
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: beta.demo-app.internal

@@ -1,0 +1,136 @@
+# ============================================
+# HELM VALUES - PRODUCTION Environment
+# ============================================
+# Production - moi truong THAT, user that su dung!
+#
+# BAT BUOC:
+# ✅ HA (3+ replicas, spread across nodes)
+# ✅ Autoscaling (HPA)
+# ✅ PDB (zero-downtime maintenance)
+# ✅ Full security (NetworkPolicy, RBAC, read-only FS)
+# ✅ Monitoring + Alerting
+# ✅ TLS/SSL
+# ✅ Resource limits
+# ✅ Manual approval truoc khi deploy
+#
+# KHONG DUOC:
+# ❌ Debug logging
+# ❌ NodePort service
+# ❌ Skip security context
+# ❌ Deploy khong qua pipeline
+
+replicaCount: 3
+
+image:
+  pullPolicy: IfNotPresent
+
+env:
+  APP_NAME: "k8s-demo-app"
+  APP_ENV: "production"
+  LOG_LEVEL: "warn"         # Chi log warning tro len (giam noise)
+  NODE_ENV: "production"
+  DB_HOST: "postgres-prod.database.svc.cluster.local"
+  DB_PORT: "5432"
+  DB_NAME: "demo_prod"
+  REDIS_HOST: "redis-prod.database.svc.cluster.local"
+  REDIS_PORT: "6379"
+
+# Resources lon hon
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Autoscaling manh
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 60    # Scale som hon (60% thay vi 70%)
+  targetMemoryUtilizationPercentage: 75
+
+# PDB: toi thieu 2 pods luon available
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+# Ingress: public domain + SSL
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+    nginx.ingress.kubernetes.io/limit-connections: "10"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Security headers
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: DENY";
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "X-XSS-Protection: 1; mode=block";
+      more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
+  hosts:
+    - host: demo-app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: prod-demo-app-tls
+      hosts:
+        - demo-app.example.com
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 3000
+
+# Security chat nhat
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Topology: phan bo Pod deu tren cac node
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone    # Spread across AZs
+    whenUnsatisfiable: ScheduleAnyway
+
+# Anti-affinity: KHONG dat 2 Pod cung 1 node
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - demo-app
+          topologyKey: kubernetes.io/hostname
+
+# Network Policy
+networkPolicy:
+  enabled: true
+
+# Prometheus ServiceMonitor
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s

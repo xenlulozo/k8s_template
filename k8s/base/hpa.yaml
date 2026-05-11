@@ -1,0 +1,83 @@
+# ============================================
+# HPA - Horizontal Pod Autoscaler
+# ============================================
+# HPA tự động tăng/giảm số Pod dựa trên metrics.
+# Khi traffic tăng -> thêm Pod; khi traffic giảm -> bớt Pod.
+#
+# Yêu cầu: Metrics Server phải được cài đặt trong cluster
+# - Minikube: minikube addons enable metrics-server
+# - EKS/GKE/AKS: thường đã cài sẵn
+#
+# Công thức tính replicas:
+# desiredReplicas = ceil(currentReplicas * (currentMetric / targetMetric))
+# Ví dụ: 3 pods, CPU hiện tại 80%, target 50%
+# -> ceil(3 * (80/50)) = ceil(4.8) = 5 pods
+#
+# Lệnh: kubectl get hpa -n demo-app
+# Xem:  kubectl describe hpa demo-app -n demo-app
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: demo-app
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: demo-app
+
+  # Giới hạn số Pod
+  minReplicas: 2      # Tối thiểu 2 Pod (high availability)
+  maxReplicas: 10     # Tối đa 10 Pod (tránh chi phí phát sinh)
+
+  metrics:
+    # Scale dựa trên CPU utilization
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70    # Target 70% CPU -> scale up khi > 70%
+
+    # Scale dựa trên Memory utilization
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80    # Target 80% Memory
+
+    # Scale dựa trên custom metrics (từ Prometheus)
+    # Ví dụ: scale dựa trên số request/second
+    # - type: Pods
+    #   pods:
+    #     metric:
+    #       name: http_requests_per_second
+    #     target:
+    #       type: AverageValue
+    #       averageValue: "100"
+
+  behavior:
+    # Scale UP nhanh khi cần
+    scaleUp:
+      stabilizationWindowSeconds: 60   # Chờ 60s trước khi scale up tiếp
+      policies:
+        - type: Percent
+          value: 50                     # Tăng tối đa 50% số Pod mỗi lần
+          periodSeconds: 60
+        - type: Pods
+          value: 3                      # Hoặc tăng tối đa 3 Pod mỗi lần
+          periodSeconds: 60
+      selectPolicy: Max                 # Chọn policy cho kết quả lớn hơn
+
+    # Scale DOWN chậm để tránh flapping
+    scaleDown:
+      stabilizationWindowSeconds: 300  # Chờ 5 phút trước khi scale down
+      policies:
+        - type: Percent
+          value: 25                     # Giảm tối đa 25% số Pod mỗi lần
+          periodSeconds: 120
+      selectPolicy: Min                 # Chọn policy cho kết quả nhỏ hơn (an toàn)

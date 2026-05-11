@@ -1,0 +1,16 @@
+# ============================================
+# JENKINS NAMESPACE
+# ============================================
+# Jenkins chay trong namespace rieng, TACH BIET voi app.
+# Ly do:
+# - RBAC: Jenkins can quyen deploy vao nhieu namespace khac
+# - ResourceQuota: Jenkins khong gianh tai nguyen cua app
+# - NetworkPolicy: Kiem soat ai duoc truy cap Jenkins
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: jenkins
+  labels:
+    app.kubernetes.io/name: jenkins
+    app.kubernetes.io/component: ci-cd

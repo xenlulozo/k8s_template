@@ -1,0 +1,40 @@
+# ============================================
+# HELM CHART - Package Manager cho Kubernetes
+# ============================================
+# Helm giống như npm/apt cho K8s. Thay vì kubectl apply từng file,
+# Helm đóng gói tất cả manifests + cho phép customize qua values.yaml
+#
+# Cấu trúc Chart:
+# demo-app/
+# ├── Chart.yaml          # Metadata của chart (file này)
+# ├── values.yaml         # Giá trị mặc định (customize ở đây!)
+# ├── templates/          # K8s manifest templates
+# │   ├── _helpers.tpl    # Template helpers (functions)
+# │   ├── deployment.yaml
+# │   ├── service.yaml
+# │   └── ...
+# └── charts/             # Dependencies (sub-charts)
+#
+# Lệnh Helm:
+# helm install demo-app ./helm/demo-app -n demo-app
+# helm upgrade demo-app ./helm/demo-app -n demo-app
+# helm rollback demo-app 1 -n demo-app
+# helm uninstall demo-app -n demo-app
+# helm list -n demo-app
+# helm template demo-app ./helm/demo-app    # Preview manifests
+
+apiVersion: v2
+name: demo-app
+description: A production-ready Helm chart for Kubernetes demo application
+type: application
+version: 0.1.0        # Chart version (thay đổi khi sửa chart)
+appVersion: "1.0.0"   # App version (thay đổi khi sửa app code)
+
+keywords:
+  - demo
+  - nodejs
+  - kubernetes
+
+maintainers:
+  - name: DevOps Team
+    email: devops@company.com

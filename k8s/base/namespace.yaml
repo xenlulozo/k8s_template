@@ -1,0 +1,21 @@
+# ============================================
+# NAMESPACE - Phân tách tài nguyên theo project/team
+# ============================================
+# Namespace giống như "folder" trong K8s, giúp:
+# - Tách biệt resources giữa các team/project
+# - Áp dụng Resource Quotas (giới hạn CPU/RAM cho cả namespace)
+# - Áp dụng Network Policies
+# - Quản lý RBAC (ai được làm gì trong namespace nào)
+#
+# Lệnh: kubectl apply -f namespace.yaml
+# Xem:  kubectl get namespaces
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo-app
+  labels:
+    # Labels giúp filter và select resources
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/managed-by: kubectl
+    environment: production

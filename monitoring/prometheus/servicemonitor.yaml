@@ -1,0 +1,29 @@
+# ============================================
+# SERVICE MONITOR - Prometheus Operator CRD
+# ============================================
+# Nếu dùng Prometheus Operator (kube-prometheus-stack),
+# dùng ServiceMonitor thay vì cấu hình scrape_configs thủ công.
+#
+# ServiceMonitor tự động discover và scrape metrics từ Service.
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo-app
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+    # Label này phải match với Prometheus Operator config
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app
+  namespaceSelector:
+    matchNames:
+      - demo-app
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

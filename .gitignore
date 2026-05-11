@@ -1,0 +1,14 @@
+node_modules/
+.env
+*.log
+coverage/
+.DS_Store
+Thumbs.db
+
+# Helm
+*.tgz
+charts/
+
+# Secrets (KHÔNG BAO GIỜ commit secrets thật!)
+*-secret-values.yaml
+secrets/

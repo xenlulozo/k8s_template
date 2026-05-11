@@ -1,0 +1,48 @@
+# ============================================
+# CACH 1: Build image RIENG cho moi environment
+# ============================================
+# Moi env co 1 image rieng voi NEXT_PUBLIC_* khac nhau.
+#
+# Uu diem:  Don gian, de hieu
+# Nhuoc diem: Ton thoi gian build (3 images), image beta != image prod
+#             (vi vay khong dam bao "cai test o staging = cai chay o prod")
+#
+# Jenkins build 3 lan:
+#   docker build --build-arg NEXT_PUBLIC_API_URL=https://beta-api.com  → image:beta
+#   docker build --build-arg NEXT_PUBLIC_API_URL=https://staging-api.com → image:staging
+#   docker build --build-arg NEXT_PUBLIC_API_URL=https://api.com → image:prod
+
+FROM node:20-alpine AS deps
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+
+FROM node:20-alpine AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+# === BUILD-TIME ENV (truyen tu Jenkins qua --build-arg) ===
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_GA_ID
+ARG NEXT_PUBLIC_SENTRY_DSN
+ARG NEXT_PUBLIC_APP_ENV
+
+# Next.js doc ARG nhu env var luc build
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_GA_ID=$NEXT_PUBLIC_GA_ID
+ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN
+ENV NEXT_PUBLIC_APP_ENV=$NEXT_PUBLIC_APP_ENV
+
+RUN npm run build
+
+FROM node:20-alpine AS runner
+WORKDIR /app
+RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+USER nextjs
+EXPOSE 3000
+ENV PORT=3000
+CMD ["node", "server.js"]

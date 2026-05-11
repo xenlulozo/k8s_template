@@ -1,0 +1,264 @@
+# ============================================
+# CI/CD PIPELINE - GitHub Actions
+# ============================================
+# Pipeline tự động:
+# 1. CI: Test code → Build Docker image → Push lên registry
+# 2. CD: Deploy lên K8s cluster (dev → staging → prod)
+#
+# FLOW:
+# Push to feature/* → CI only (test + build)
+# Push to develop    → CI + Deploy DEV
+# Push to main       → CI + Deploy STAGING + Manual approve → Deploy PROD
+# Tag v*             → CI + Deploy PROD
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop, 'feature/*']
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop]
+
+# Biến môi trường dùng chung
+env:
+  REGISTRY: ghcr.io                          # GitHub Container Registry
+  IMAGE_NAME: ${{ github.repository }}        # owner/repo-name
+  HELM_CHART_PATH: ./helm/demo-app
+
+# Tránh chạy đồng thời cho cùng branch
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ===== JOB 1: TEST =====
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./app
+        run: npm ci
+
+      - name: Run tests
+        working-directory: ./app
+        run: npm test
+
+      - name: Run linter
+        working-directory: ./app
+        run: npx eslint . --ext .js || true
+
+  # ===== JOB 2: BUILD & PUSH IMAGE =====
+  build:
+    name: Build & Push Docker Image
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tags }}
+      image-digest: ${{ steps.build-push.outputs.digest }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Docker Buildx cho multi-platform builds
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Login vào Container Registry
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tạo tags và labels cho Docker image
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            # Tag theo branch name
+            type=ref,event=branch
+            # Tag theo PR number
+            type=ref,event=pr
+            # Tag theo semver (v1.0.0 → 1.0.0, latest)
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            # Tag theo commit SHA (luôn unique)
+            type=sha,prefix=
+
+      # Build và push image
+      - name: Build and Push
+        id: build-push
+        uses: docker/build-push-action@v5
+        with:
+          context: ./app
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64
+
+  # ===== JOB 3: SECURITY SCAN =====
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name != 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Scan Docker image cho vulnerabilities
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'          # Fail nếu có HIGH/CRITICAL vulnerabilities
+          severity: 'HIGH,CRITICAL'
+
+      # Scan K8s manifests
+      - name: Run Kubescape
+        uses: kubescape/github-action@main
+        with:
+          files: "k8s/base/*.yaml"
+          format: "pretty-printer"
+
+  # ===== JOB 4: DEPLOY DEV =====
+  deploy-dev:
+    name: Deploy to DEV
+    runs-on: ubuntu-latest
+    needs: [build, security-scan]
+    if: github.ref == 'refs/heads/develop'
+    environment:
+      name: development
+      url: https://dev.demo-app.example.com
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Config kubectl
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          kubeconfig: ${{ secrets.KUBE_CONFIG_DEV }}
+
+      # Deploy bằng Kustomize
+      - name: Deploy with Kustomize
+        run: |
+          # Update image tag
+          cd k8s/overlays/dev
+          kustomize edit set image demo-app=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          kubectl apply -k .
+
+      # Verify deployment
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/dev-demo-app -n demo-app-dev --timeout=300s
+
+  # ===== JOB 5: DEPLOY STAGING =====
+  deploy-staging:
+    name: Deploy to STAGING
+    runs-on: ubuntu-latest
+    needs: [build, security-scan]
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: staging
+      url: https://staging.demo-app.example.com
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          kubeconfig: ${{ secrets.KUBE_CONFIG_STAGING }}
+
+      - name: Deploy with Helm
+        run: |
+          helm upgrade --install demo-app ${{ env.HELM_CHART_PATH }} \
+            --namespace demo-app-staging \
+            --create-namespace \
+            --set image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }} \
+            --set image.tag=${{ github.sha }} \
+            --set env.APP_ENV=staging \
+            --set autoscaling.maxReplicas=5 \
+            --wait --timeout=300s
+
+      - name: Run smoke tests
+        run: |
+          # Chờ deployment ready
+          kubectl rollout status deployment/demo-app -n demo-app-staging --timeout=300s
+          # Smoke test
+          STAGING_URL=$(kubectl get ingress -n demo-app-staging -o jsonpath='{.items[0].spec.rules[0].host}')
+          curl -sf "https://$STAGING_URL/healthz" || exit 1
+
+  # ===== JOB 6: DEPLOY PRODUCTION =====
+  deploy-prod:
+    name: Deploy to PRODUCTION
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    environment:
+      name: production          # Yêu cầu manual approval trong GitHub!
+      url: https://demo-app.example.com
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          kubeconfig: ${{ secrets.KUBE_CONFIG_PROD }}
+
+      - name: Deploy with Helm
+        run: |
+          helm upgrade --install demo-app ${{ env.HELM_CHART_PATH }} \
+            --namespace demo-app-prod \
+            --create-namespace \
+            --set image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }} \
+            --set image.tag=${{ github.sha }} \
+            --set env.APP_ENV=production \
+            --set replicaCount=3 \
+            --set autoscaling.minReplicas=3 \
+            --set autoscaling.maxReplicas=20 \
+            --wait --timeout=600s
+
+      - name: Verify production deployment
+        run: |
+          kubectl rollout status deployment/demo-app -n demo-app-prod --timeout=600s
+          echo "Deployment successful!"
+
+      # Tự động rollback nếu health check fail
+      - name: Health check & auto-rollback
+        run: |
+          PROD_URL="https://demo-app.example.com"
+          for i in $(seq 1 5); do
+            if curl -sf "$PROD_URL/healthz"; then
+              echo "Health check passed ($i/5)"
+            else
+              echo "Health check FAILED! Rolling back..."
+              helm rollback demo-app 0 -n demo-app-prod
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "All health checks passed!"

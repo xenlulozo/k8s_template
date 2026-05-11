@@ -1,0 +1,42 @@
+# ============================================
+# KUSTOMIZE - Base Configuration
+# ============================================
+# Kustomize là built-in tool trong kubectl, KHÔNG cần cài thêm.
+# Nó cho phép customize K8s manifests theo environment
+# MÀ KHÔNG cần template engine (khác với Helm).
+#
+# Cấu trúc:
+# k8s/
+# ├── base/                    # Config chung (file này)
+# │   ├── kustomization.yaml
+# │   ├── deployment.yaml
+# │   └── service.yaml
+# └── overlays/                # Config riêng theo env
+#     ├── dev/
+#     ├── staging/
+#     └── prod/
+#
+# Lệnh:
+# kubectl apply -k k8s/overlays/dev       # Deploy dev
+# kubectl apply -k k8s/overlays/prod      # Deploy prod
+# kubectl kustomize k8s/overlays/dev      # Preview manifests
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Resources cơ bản (base)
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - rbac.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+
+# Labels chung cho tất cả resources
+commonLabels:
+  app.kubernetes.io/part-of: demo-system

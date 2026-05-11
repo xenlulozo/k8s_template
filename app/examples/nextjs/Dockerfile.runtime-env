@@ -1,0 +1,55 @@
+# ============================================
+# CACH 2: Runtime Environment Injection
+# ============================================
+# Build 1 LAN duy nhat, inject env luc container START.
+#
+# Y TUONG:
+# 1. Build voi placeholder: NEXT_PUBLIC_API_URL=__NEXT_PUBLIC_API_URL__
+# 2. Luc container start, script entrypoint.sh se:
+#    - Tim tat ca file JS trong .next/
+#    - Replace placeholder bang gia tri THAT tu env var
+# 3. Tat ca env chay bang K8s ConfigMap binh thuong!
+#
+# Uu diem:  1 image cho tat ca env (beta = staging = prod)
+#           Dam bao "cai test = cai chay tren prod"
+# Nhuoc diem: Phuc tap hon, can entrypoint script
+#
+# Day la cach ma Vercel va nhieu cong ty lon su dung.
+
+FROM node:20-alpine AS deps
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+
+FROM node:20-alpine AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+# Build voi PLACEHOLDER (khong phai gia tri that!)
+# Placeholder phai unique de khong trung voi code
+ENV NEXT_PUBLIC_API_URL=__BAKED_NEXT_PUBLIC_API_URL__
+ENV NEXT_PUBLIC_GA_ID=__BAKED_NEXT_PUBLIC_GA_ID__
+ENV NEXT_PUBLIC_SENTRY_DSN=__BAKED_NEXT_PUBLIC_SENTRY_DSN__
+ENV NEXT_PUBLIC_APP_ENV=__BAKED_NEXT_PUBLIC_APP_ENV__
+
+RUN npm run build
+
+FROM node:20-alpine AS runner
+WORKDIR /app
+RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
+
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+# === ENTRYPOINT SCRIPT: replace placeholder luc start ===
+COPY --chown=nextjs:nodejs entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+USER nextjs
+EXPOSE 3000
+ENV PORT=3000
+
+# Dung entrypoint thay vi CMD truc tiep
+ENTRYPOINT ["/app/entrypoint.sh"]

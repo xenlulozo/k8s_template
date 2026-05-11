@@ -1,0 +1,148 @@
+# ============================================
+# JENKINS RBAC - Quyen deploy vao cac namespace
+# ============================================
+# Jenkins can quyen de:
+# 1. Tao/xoa Pod agents trong namespace jenkins
+# 2. Deploy app vao cac namespace: demo-app-beta, demo-app-staging, demo-app-prod
+# 3. Doc ConfigMaps, Secrets (de inject vao pipeline)
+#
+# NGUYEN TAC: Least privilege - chi cap dung quyen can thiet!
+
+# ===== ServiceAccount cho Jenkins Master =====
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jenkins
+  namespace: jenkins
+  labels:
+    app.kubernetes.io/name: jenkins
+
+---
+# ===== ClusterRole: Quyen tao Pod agents =====
+# Jenkins Kubernetes plugin can quyen tao/xoa Pod de lam build agents
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: jenkins-agent-role
+rules:
+  # Quyen quan ly Pod agents
+  - apiGroups: [""]
+    resources: ["pods", "pods/exec", "pods/log"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  # Quyen doc events (de biet Pod agent status)
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  # Quyen doc secrets (docker registry credentials)
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  # Quyen doc configmaps
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+  # Quyen doc PVC (cho workspace persistence)
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "create", "delete"]
+
+---
+# ===== ClusterRoleBinding =====
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: jenkins-agent-binding
+subjects:
+  - kind: ServiceAccount
+    name: jenkins
+    namespace: jenkins
+roleRef:
+  kind: ClusterRole
+  name: jenkins-agent-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ===== Role: Quyen deploy vao BETA =====
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-deploy-role
+  namespace: demo-app-beta
+rules:
+  - apiGroups: ["", "apps", "networking.k8s.io", "autoscaling", "policy"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-deploy-binding
+  namespace: demo-app-beta
+subjects:
+  - kind: ServiceAccount
+    name: jenkins
+    namespace: jenkins
+roleRef:
+  kind: Role
+  name: jenkins-deploy-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ===== Role: Quyen deploy vao STAGING =====
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-deploy-role
+  namespace: demo-app-staging
+rules:
+  - apiGroups: ["", "apps", "networking.k8s.io", "autoscaling", "policy"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-deploy-binding
+  namespace: demo-app-staging
+subjects:
+  - kind: ServiceAccount
+    name: jenkins
+    namespace: jenkins
+roleRef:
+  kind: Role
+  name: jenkins-deploy-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ===== Role: Quyen deploy vao PRODUCTION =====
+# Production co the GIOI HAN HON (chi update, khong delete)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-deploy-role
+  namespace: demo-app-prod
+rules:
+  - apiGroups: ["", "apps", "networking.k8s.io", "autoscaling", "policy"]
+    resources: ["deployments", "services", "configmaps", "ingresses", "horizontalpodautoscalers", "poddisruptionbudgets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    # CHU Y: Khong co "delete" cho prod!
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-deploy-binding
+  namespace: demo-app-prod
+subjects:
+  - kind: ServiceAccount
+    name: jenkins
+    namespace: jenkins
+roleRef:
+  kind: Role
+  name: jenkins-deploy-role
+  apiGroup: rbac.authorization.k8s.io

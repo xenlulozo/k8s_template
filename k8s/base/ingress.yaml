@@ -1,0 +1,88 @@
+# ============================================
+# INGRESS - Quản lý truy cập HTTP/HTTPS từ bên ngoài
+# ============================================
+# Ingress là "cổng vào" cho traffic từ internet vào cluster.
+# Nó hoạt động như một reverse proxy / load balancer ở Layer 7 (HTTP).
+#
+# Tại sao dùng Ingress thay vì LoadBalancer Service?
+# - 1 Ingress có thể route đến NHIỀU services (tiết kiệm $$)
+# - Hỗ trợ SSL/TLS termination
+# - Hỗ trợ path-based và host-based routing
+# - Hỗ trợ rate limiting, authentication, v.v.
+#
+# CẦN CÀI ĐẶT Ingress Controller trước:
+# - NGINX Ingress: kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.8.2/deploy/static/provider/cloud/deploy.yaml
+# - Traefik, HAProxy, AWS ALB Ingress Controller, v.v.
+#
+# Lệnh: kubectl get ingress -n demo-app
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: demo-app
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+  annotations:
+    # NGINX Ingress Controller specific annotations
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+
+    # Rate limiting: giới hạn request
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+    nginx.ingress.kubernetes.io/limit-connections: "5"
+
+    # CORS
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "*"
+
+    # Proxy settings
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+
+    # Cert-manager: tự động cấp SSL certificate từ Let's Encrypt
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+
+  # TLS/SSL configuration
+  tls:
+    - hosts:
+        - demo-app.example.com
+        - api.example.com
+      secretName: demo-app-tls    # Secret chứa TLS cert (cert-manager tự tạo)
+
+  rules:
+    # Rule 1: demo-app.example.com -> demo-app service
+    - host: demo-app.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: demo-app
+                port:
+                  number: 80
+
+    # Rule 2: api.example.com -> route theo path
+    - host: api.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: demo-app
+                port:
+                  number: 80
+          # Có thể route /admin đến service khác
+          # - path: /admin
+          #   pathType: Prefix
+          #   backend:
+          #     service:
+          #       name: admin-service
+          #       port:
+          #         number: 80

@@ -1,0 +1,61 @@
+# ============================================
+# K8s ConfigMap cho Next.js (Cach 2: Runtime Injection)
+# ============================================
+# ConfigMap nay chua CA HAI loai env:
+# - NEXT_PUBLIC_*: entrypoint.sh se replace vao JS files
+# - Server-side: Next.js tu dong doc tu process.env
+#
+# Moi env co ConfigMap rieng voi gia tri khac nhau.
+# Entrypoint.sh doc env tu ConfigMap → replace placeholder trong JS.
+
+# ===== BETA =====
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nextjs-config
+  namespace: my-app-beta
+data:
+  # Client-side (NEXT_PUBLIC_*) - entrypoint.sh inject
+  NEXT_PUBLIC_API_URL: "https://beta-api.internal/v1"
+  NEXT_PUBLIC_GA_ID: ""
+  NEXT_PUBLIC_SENTRY_DSN: ""
+  NEXT_PUBLIC_APP_ENV: "beta"
+
+  # Server-side - Next.js doc truc tiep
+  DATABASE_URL: "postgres://beta-db:5432/myapp"
+  REDIS_URL: "redis://beta-redis:6379"
+  LOG_LEVEL: "debug"
+
+---
+# ===== STAGING =====
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nextjs-config
+  namespace: my-app-staging
+data:
+  NEXT_PUBLIC_API_URL: "https://staging-api.internal/v1"
+  NEXT_PUBLIC_GA_ID: ""
+  NEXT_PUBLIC_SENTRY_DSN: "https://xxx@sentry.io/staging"
+  NEXT_PUBLIC_APP_ENV: "staging"
+
+  DATABASE_URL: "postgres://staging-db:5432/myapp"
+  REDIS_URL: "redis://staging-redis:6379"
+  LOG_LEVEL: "info"
+
+---
+# ===== PRODUCTION =====
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nextjs-config
+  namespace: my-app-prod
+data:
+  NEXT_PUBLIC_API_URL: "https://api.example.com/v1"
+  NEXT_PUBLIC_GA_ID: "G-XXXXXXX"
+  NEXT_PUBLIC_SENTRY_DSN: "https://xxx@sentry.io/prod"
+  NEXT_PUBLIC_APP_ENV: "production"
+
+  DATABASE_URL: "postgres://prod-db:5432/myapp"
+  REDIS_URL: "redis://prod-redis:6379"
+  LOG_LEVEL: "warn"

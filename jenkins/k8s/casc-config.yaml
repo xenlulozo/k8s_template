@@ -1,0 +1,205 @@
+# ============================================
+# JENKINS CONFIGURATION AS CODE (CasC)
+# ============================================
+# CasC cho phep cau hinh TOAN BO Jenkins bang YAML.
+# Khong can click tren UI -> reproducible, version control!
+#
+# Plugin can cai: configuration-as-code
+# Jenkins se doc file nay tu /var/jenkins_home/casc_configs/
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jenkins-casc-config
+  namespace: jenkins
+data:
+  casc.yaml: |
+    # ===== JENKINS SYSTEM CONFIG =====
+    jenkins:
+      systemMessage: "Jenkins CI/CD - Managed by Configuration as Code"
+      numExecutors: 0    # Master KHONG chay build, chi dieu phoi agents
+
+      # Security: ai duoc truy cap Jenkins
+      securityRealm:
+        local:
+          allowsSignup: false
+          users:
+            - id: "admin"
+              password: "${JENKINS_ADMIN_PASSWORD}"
+
+      authorizationStrategy:
+        roleBased:
+          roles:
+            global:
+              - name: "admin"
+                permissions:
+                  - "Overall/Administer"
+                entries:
+                  - user: "admin"
+              - name: "developer"
+                permissions:
+                  - "Overall/Read"
+                  - "Job/Read"
+                  - "Job/Build"
+                  - "Job/Cancel"
+                entries:
+                  - group: "developers"
+              - name: "viewer"
+                permissions:
+                  - "Overall/Read"
+                  - "Job/Read"
+                entries:
+                  - group: "viewers"
+
+      # ===== KUBERNETES CLOUD - Dynamic Agents =====
+      clouds:
+        - kubernetes:
+            name: "kubernetes"
+            serverUrl: "https://kubernetes.default.svc.cluster.local"
+            namespace: "jenkins"
+            jenkinsUrl: "http://jenkins.jenkins.svc.cluster.local:8080/jenkins"
+            # Tunnel cho JNLP agents
+            jenkinsTunnel: "jenkins.jenkins.svc.cluster.local:50000"
+
+            # So luong agents toi da dong thoi
+            containerCapStr: "10"
+
+            # Pod templates cho agents
+            templates:
+              # ===== Agent 1: Node.js builds =====
+              - name: "nodejs"
+                label: "nodejs"
+                nodeUsageMode: EXCLUSIVE
+                containers:
+                  - name: "nodejs"
+                    image: "node:20-alpine"
+                    command: "sleep"
+                    args: "infinity"
+                    workingDir: "/home/jenkins/agent"
+                    resourceRequestCpu: "200m"
+                    resourceRequestMemory: "256Mi"
+                    resourceLimitCpu: "1"
+                    resourceLimitMemory: "512Mi"
+                  - name: "jnlp"
+                    image: "jenkins/inbound-agent:latest"
+                    args: '${computer.jnlpmac} ${computer.name}'
+                yamlMergeStrategy: override
+                yaml: |
+                  spec:
+                    serviceAccountName: jenkins
+
+              # ===== Agent 2: Docker builds (DinD) =====
+              - name: "docker"
+                label: "docker"
+                nodeUsageMode: EXCLUSIVE
+                containers:
+                  - name: "docker"
+                    image: "docker:24-dind"
+                    privileged: true
+                    command: "dockerd-entrypoint.sh"
+                    args: ""
+                    workingDir: "/home/jenkins/agent"
+                    resourceRequestCpu: "500m"
+                    resourceRequestMemory: "512Mi"
+                    resourceLimitCpu: "2"
+                    resourceLimitMemory: "2Gi"
+                    envVars:
+                      - envVar:
+                          key: "DOCKER_TLS_CERTDIR"
+                          value: ""
+                  - name: "jnlp"
+                    image: "jenkins/inbound-agent:latest"
+                    args: '${computer.jnlpmac} ${computer.name}'
+
+              # ===== Agent 3: Kubectl/Helm deploys =====
+              - name: "k8s-deploy"
+                label: "k8s-deploy"
+                nodeUsageMode: EXCLUSIVE
+                containers:
+                  - name: "kubectl"
+                    image: "bitnami/kubectl:latest"
+                    command: "sleep"
+                    args: "infinity"
+                    workingDir: "/home/jenkins/agent"
+                    resourceRequestCpu: "100m"
+                    resourceRequestMemory: "128Mi"
+                    resourceLimitCpu: "500m"
+                    resourceLimitMemory: "256Mi"
+                  - name: "helm"
+                    image: "alpine/helm:latest"
+                    command: "sleep"
+                    args: "infinity"
+                    workingDir: "/home/jenkins/agent"
+                  - name: "jnlp"
+                    image: "jenkins/inbound-agent:latest"
+                    args: '${computer.jnlpmac} ${computer.name}'
+                yaml: |
+                  spec:
+                    serviceAccountName: jenkins
+
+    # ===== CREDENTIALS =====
+    credentials:
+      system:
+        domainCredentials:
+          - credentials:
+              # Git credentials
+              - usernamePassword:
+                  scope: GLOBAL
+                  id: "git-credentials"
+                  username: "${GIT_USERNAME}"
+                  password: "${GIT_TOKEN}"
+                  description: "Git credentials"
+
+              # Docker registry
+              - usernamePassword:
+                  scope: GLOBAL
+                  id: "docker-registry"
+                  username: "${DOCKER_USERNAME}"
+                  password: "${DOCKER_PASSWORD}"
+                  description: "Docker Registry"
+
+              # Kubeconfig cho tung environment
+              - file:
+                  scope: GLOBAL
+                  id: "kubeconfig-beta"
+                  fileName: "kubeconfig-beta"
+                  secretBytes: "${KUBECONFIG_BETA}"
+                  description: "Kubeconfig Beta"
+
+              - file:
+                  scope: GLOBAL
+                  id: "kubeconfig-staging"
+                  fileName: "kubeconfig-staging"
+                  secretBytes: "${KUBECONFIG_STAGING}"
+                  description: "Kubeconfig Staging"
+
+              - file:
+                  scope: GLOBAL
+                  id: "kubeconfig-prod"
+                  fileName: "kubeconfig-prod"
+                  secretBytes: "${KUBECONFIG_PROD}"
+                  description: "Kubeconfig Production"
+
+    # ===== GLOBAL TOOLS =====
+    tool:
+      nodejs:
+        installations:
+          - name: "nodejs-20"
+            properties:
+              - installSource:
+                  installers:
+                    - nodeJSInstaller:
+                        id: "20.11.0"
+
+    # ===== SHARED LIBRARIES =====
+    unclassified:
+      globalLibraries:
+        libraries:
+          - name: "devops-shared-lib"
+            defaultVersion: "main"
+            retriever:
+              modernSCM:
+                scm:
+                  git:
+                    remote: "${SHARED_LIB_REPO}"
+                    credentialsId: "git-credentials"

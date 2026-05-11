@@ -1,0 +1,248 @@
+# ============================================
+# DEPLOYMENT - Quản lý việc triển khai ứng dụng
+# ============================================
+# Deployment là resource QUAN TRỌNG NHẤT, nó quản lý:
+# - Số lượng Pod replicas (bao nhiêu bản copy của app)
+# - Rolling update strategy (cập nhật không downtime)
+# - Rollback (quay lại version cũ nếu lỗi)
+# - Self-healing (tự restart Pod bị lỗi)
+#
+# Hệ thống phân cấp: Deployment → ReplicaSet → Pod → Container
+#
+# Lệnh thường dùng:
+# kubectl apply -f deployment.yaml
+# kubectl get deployments -n demo-app
+# kubectl rollout status deployment/demo-app -n demo-app
+# kubectl rollout history deployment/demo-app -n demo-app
+# kubectl rollout undo deployment/demo-app -n demo-app    # Rollback!
+# kubectl scale deployment/demo-app --replicas=5 -n demo-app
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+  namespace: demo-app
+  labels:
+    # Labels chuẩn theo Kubernetes recommended labels
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: demo-system
+    app.kubernetes.io/managed-by: kubectl
+  annotations:
+    # Annotations: metadata bổ sung, không dùng để select
+    kubernetes.io/change-cause: "Initial deployment v1.0.0"
+spec:
+  # Số lượng Pod replicas
+  replicas: 3
+
+  # Selector: Deployment quản lý các Pod có labels khớp
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app
+
+  # Strategy: Cách update khi deploy version mới
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # maxSurge: Cho phép tạo thêm bao nhiêu Pod mới trong khi update
+      # 1 = tối đa 4 Pod cùng lúc (3 cũ + 1 mới)
+      maxSurge: 1
+      # maxUnavailable: Cho phép bao nhiêu Pod không available trong khi update
+      # 0 = luôn có đủ 3 Pod serving traffic (zero downtime!)
+      maxUnavailable: 0
+
+  # Số giây chờ trước khi coi revision cũ là sẵn sàng rollback
+  revisionHistoryLimit: 10
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: demo-app
+        app.kubernetes.io/version: "1.0.0"
+      annotations:
+        # Prometheus sẽ tự scrape metrics từ Pod này
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Service Account cho Pod (RBAC)
+      serviceAccountName: demo-app-sa
+
+      # Security Context: cấu hình bảo mật cho toàn bộ Pod
+      securityContext:
+        # Chạy bằng non-root user
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+
+      # Cấu hình DNS
+      dnsPolicy: ClusterFirst
+
+      # Thời gian chờ Pod shutdown gracefully (default: 30s)
+      terminationGracePeriodSeconds: 30
+
+      # Image Pull Secret (nếu dùng private registry)
+      # imagePullSecrets:
+      #   - name: docker-registry-secret
+
+      containers:
+        - name: demo-app
+          # Image format: registry/repository:tag
+          # LUÔN dùng tag cụ thể, KHÔNG dùng :latest trong production!
+          image: demo-app:1.0.0
+          imagePullPolicy: IfNotPresent
+
+          # Ports mà container expose
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+
+          # ===== ENVIRONMENT VARIABLES =====
+          # Cách 1: Từ ConfigMap (envFrom - import tất cả keys)
+          envFrom:
+            - configMapRef:
+                name: app-config
+
+          # Cách 2: Từ Secret (chọn từng key cụ thể)
+          env:
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: DB_PASSWORD
+            # Cách 3: Giá trị tĩnh
+            - name: NODE_ENV
+              value: "production"
+            # Cách 4: Lấy thông tin Pod (Downward API)
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+
+          # ===== RESOURCE LIMITS =====
+          # LUÔN set resources trong production!
+          # requests: lượng tài nguyên TỐI THIỂU K8s đảm bảo cho Pod
+          # limits: lượng tài nguyên TỐI ĐA Pod được dùng
+          resources:
+            requests:
+              cpu: "100m"       # 100 millicores = 0.1 CPU core
+              memory: "128Mi"   # 128 MiB RAM
+            limits:
+              cpu: "500m"       # 500 millicores = 0.5 CPU core
+              memory: "256Mi"   # 256 MiB RAM
+              # Nếu Pod dùng quá memory limit -> bị OOMKilled
+              # Nếu Pod dùng quá CPU limit -> bị throttle (chậm lại)
+
+          # ===== PROBES - K8s health checks =====
+
+          # Liveness Probe: "App còn sống không?"
+          # Nếu fail -> K8s RESTART container
+          # Dùng khi app có thể bị deadlock hoặc hang
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10    # Chờ 10s sau khi start mới bắt đầu check
+            periodSeconds: 15          # Check mỗi 15s
+            timeoutSeconds: 3          # Timeout sau 3s
+            failureThreshold: 3        # Fail 3 lần liên tiếp -> restart
+            successThreshold: 1        # Thành công 1 lần -> coi là healthy
+
+          # Readiness Probe: "App sẵn sàng nhận traffic chưa?"
+          # Nếu fail -> K8s NGỪNG gửi traffic đến Pod (remove khỏi Service)
+          # Dùng khi app cần thời gian warm-up hoặc đang quá tải
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+            successThreshold: 1
+
+          # Startup Probe: "App đã start xong chưa?"
+          # Nếu fail -> K8s RESTART container
+          # Dùng cho app khởi động chậm (Java, .NET...)
+          # Khi startup probe thành công, liveness & readiness mới bắt đầu check
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            failureThreshold: 30       # 30 x 5s = 150s để start
+            successThreshold: 1
+
+          # ===== VOLUME MOUNTS =====
+          volumeMounts:
+            - name: config-volume
+              mountPath: /app/config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+
+          # Container Security Context
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+      # ===== VOLUMES =====
+      volumes:
+        # Mount ConfigMap thành files
+        - name: config-volume
+          configMap:
+            name: app-config
+            items:
+              - key: nginx.conf
+                path: nginx.conf
+        # Temp directory (vì readOnlyRootFilesystem: true)
+        - name: tmp
+          emptyDir: {}
+
+      # ===== SCHEDULING =====
+      # Topology Spread: phân bố Pod đều trên các node
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: demo-app
+
+      # Node Affinity: chọn node nào Pod được chạy
+      # affinity:
+      #   nodeAffinity:
+      #     requiredDuringSchedulingIgnoredDuringExecution:
+      #       nodeSelectorTerms:
+      #         - matchExpressions:
+      #             - key: node-type
+      #               operator: In
+      #               values:
+      #                 - application
+
+      # Tolerations: cho phép Pod chạy trên tainted nodes
+      # tolerations:
+      #   - key: "dedicated"
+      #     operator: "Equal"
+      #     value: "app"
+      #     effect: "NoSchedule"

@@ -1,0 +1,80 @@
+# ============================================
+# HELM VALUES - STAGING Environment
+# ============================================
+# Staging (UAT) gan giong production.
+# QA/PM verify truoc khi len prod.
+# - HA co ban (2 replicas)
+# - Data co the la ban sao cua prod
+# - Internal domain (chua public)
+# - Auto deploy tu branch main
+
+replicaCount: 2
+
+image:
+  pullPolicy: IfNotPresent
+
+env:
+  APP_NAME: "k8s-demo-app"
+  APP_ENV: "staging"
+  LOG_LEVEL: "info"
+  NODE_ENV: "production"    # Chay production mode de test chinh xac
+  DB_HOST: "postgres-staging.database.svc.cluster.local"
+  DB_PORT: "5432"
+  DB_NAME: "demo_staging"
+  REDIS_HOST: "redis-staging.database.svc.cluster.local"
+  REDIS_PORT: "6379"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Autoscaling vua phai
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# PDB: toi thieu 1 pod
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Ingress: internal domain co SSL
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+  hosts:
+    - host: staging.demo-app.internal
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: staging-demo-app-tls
+      hosts:
+        - staging.demo-app.internal
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 3000
+
+# Full security
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Network policy
+networkPolicy:
+  enabled: true

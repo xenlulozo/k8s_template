@@ -1,0 +1,153 @@
+# ============================================
+# VALUES.YAML - Tham số hóa toàn bộ Helm Chart
+# ============================================
+# File này chứa TẤT CẢ giá trị có thể customize.
+# Override bằng: helm install -f custom-values.yaml
+# Hoặc:          helm install --set replicaCount=5
+
+# ===== REPLICAS =====
+replicaCount: 3
+
+# ===== IMAGE =====
+image:
+  repository: demo-app
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+#  - name: docker-registry-secret
+
+# ===== SERVICE ACCOUNT =====
+serviceAccount:
+  create: true
+  name: ""    # Để trống = tự generate tên
+  annotations: {}
+    # eks.amazonaws.com/role-arn: arn:aws:iam::123456789:role/demo-app
+
+# ===== SERVICE =====
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 3000
+
+# ===== INGRESS =====
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  hosts:
+    - host: demo-app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: demo-app-tls
+      hosts:
+        - demo-app.example.com
+
+# ===== RESOURCES =====
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# ===== AUTOSCALING (HPA) =====
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# ===== POD DISRUPTION BUDGET =====
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+# ===== PROBES =====
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+startupProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 5
+  failureThreshold: 30
+
+# ===== ENVIRONMENT =====
+env:
+  APP_NAME: "k8s-demo-app"
+  APP_ENV: "production"
+  LOG_LEVEL: "info"
+
+# Secrets (reference từ existing secrets)
+envFromSecrets: []
+#  - secretRef:
+#      name: app-secret
+
+# ===== SECURITY CONTEXT =====
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# ===== SCHEDULING =====
+nodeSelector: {}
+#  node-type: application
+
+tolerations: []
+#  - key: "dedicated"
+#    operator: "Equal"
+#    value: "app"
+#    effect: "NoSchedule"
+
+affinity: {}
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+
+# ===== MONITORING =====
+metrics:
+  enabled: true
+  port: 3000
+  path: /metrics
+
+serviceMonitor:
+  enabled: false    # Set true nếu dùng Prometheus Operator
+  interval: 30s
+  scrapeTimeout: 10s
+
+# ===== NETWORK POLICY =====
+networkPolicy:
+  enabled: true

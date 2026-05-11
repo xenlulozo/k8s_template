@@ -1,0 +1,192 @@
+# ============================================
+# JENKINS MASTER - Deployment trong K8s
+# ============================================
+# Jenkins Master la "bo nao" dieu khien pipeline.
+# Agents (workers) se la dynamic Pods - tu dong tao khi can,
+# tu dong xoa khi xong -> TIET KIEM tai nguyen!
+#
+# Kien truc:
+# ┌──────────────────────────────────────────┐
+# │ K8s Cluster                              │
+# │                                          │
+# │  ┌──────────────┐   ┌─────────────────┐  │
+# │  │ Jenkins      │   │ Agent Pod 1     │  │
+# │  │ Master Pod   │──▶│ (build + test)  │  │
+# │  │              │   └─────────────────┘  │
+# │  │ - Pipeline   │   ┌─────────────────┐  │
+# │  │ - UI         │──▶│ Agent Pod 2     │  │
+# │  │ - Config     │   │ (docker build)  │  │
+# │  └──────────────┘   └─────────────────┘  │
+# │        │             ┌─────────────────┐  │
+# │        │            ▶│ Agent Pod 3     │  │
+# │        └────────────▶│ (deploy k8s)   │  │
+# │                      └─────────────────┘  │
+# └──────────────────────────────────────────┘
+#
+# Cai Jenkins:
+# CACH 1 (recommended): Helm chart
+#   helm repo add jenkins https://charts.jenkins.io
+#   helm install jenkins jenkins/jenkins -n jenkins -f jenkins-values.yaml
+#
+# CACH 2: Manifest thu cong (file nay)
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jenkins
+  namespace: jenkins
+  labels:
+    app.kubernetes.io/name: jenkins
+    app.kubernetes.io/component: master
+spec:
+  replicas: 1    # Jenkins Master luon chi 1 replica
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jenkins
+  strategy:
+    type: Recreate    # KHONG dung RollingUpdate cho Jenkins (stateful)
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: jenkins
+        app.kubernetes.io/component: master
+    spec:
+      serviceAccountName: jenkins
+      securityContext:
+        runAsUser: 1000
+        fsGroup: 1000
+
+      # Init container: fix quyen thu muc
+      initContainers:
+        - name: init-permissions
+          image: busybox:1.36
+          command: ['sh', '-c', 'chown -R 1000:1000 /var/jenkins_home']
+          volumeMounts:
+            - name: jenkins-home
+              mountPath: /var/jenkins_home
+
+      containers:
+        - name: jenkins
+          image: jenkins/jenkins:lts-jdk17
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8080    # Web UI
+            - name: agent
+              containerPort: 50000   # JNLP agents connect qua port nay
+
+          env:
+            # Tat setup wizard (da co CasC)
+            - name: JAVA_OPTS
+              value: >-
+                -Djenkins.install.runSetupWizard=false
+                -Xmx1g
+                -Xms512m
+            # Plugins can cai
+            - name: JENKINS_OPTS
+              value: "--prefix=/jenkins"
+
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+
+          livenessProbe:
+            httpGet:
+              path: /jenkins/login
+              port: http
+            initialDelaySeconds: 90
+            periodSeconds: 30
+            timeoutSeconds: 5
+
+          readinessProbe:
+            httpGet:
+              path: /jenkins/login
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 10
+
+          volumeMounts:
+            - name: jenkins-home
+              mountPath: /var/jenkins_home
+            - name: jenkins-casc
+              mountPath: /var/jenkins_home/casc_configs
+              readOnly: true
+
+      volumes:
+        # Persistent storage cho Jenkins data
+        - name: jenkins-home
+          persistentVolumeClaim:
+            claimName: jenkins-home-pvc
+        # Configuration as Code
+        - name: jenkins-casc
+          configMap:
+            name: jenkins-casc-config
+
+---
+# ===== PVC: Luu tru du lieu Jenkins =====
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jenkins-home-pvc
+  namespace: jenkins
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  # storageClassName: gp3    # AWS EBS
+  # storageClassName: standard # GKE
+
+---
+# ===== Service: Expose Jenkins =====
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins
+  namespace: jenkins
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: jenkins
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: agent
+      port: 50000
+      targetPort: agent
+
+---
+# ===== Ingress: Truy cap Jenkins UI =====
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jenkins
+  namespace: jenkins
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - jenkins.internal
+      secretName: jenkins-tls
+  rules:
+    - host: jenkins.internal
+      http:
+        paths:
+          - path: /jenkins
+            pathType: Prefix
+            backend:
+              service:
+                name: jenkins
+                port:
+                  number: 8080

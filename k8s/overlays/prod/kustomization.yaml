@@ -1,0 +1,88 @@
+# ============================================
+# KUSTOMIZE OVERLAY - PRODUCTION Environment
+# ============================================
+# Production - moi truong THAT, user that dung.
+# BAT BUOC phai co:
+# - Manual approval tu Lead/Manager
+# - Full HA (3+ replicas)
+# - Full security (NetworkPolicy, RBAC)
+# - Monitoring + Alerting
+# - Rollback plan
+#
+# Lenh: kubectl apply -k k8s/overlays/prod
+# (KHONG nen apply truc tiep - dung Jenkins pipeline!)
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+namePrefix: prod-
+namespace: demo-app-prod
+
+commonLabels:
+  environment: production
+  tier: production
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - APP_ENV=production
+      - LOG_LEVEL=warn
+      - APP_VERSION=1.0.0
+      - DB_HOST=postgres-prod.database.svc.cluster.local
+      - REDIS_HOST=redis-prod.database.svc.cluster.local
+
+patches:
+  # 3 replicas + full resources
+  - target:
+      kind: Deployment
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+
+  # HPA: scale manh
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 20
+
+  # PDB: toi thieu 2 pod luon available
+  - target:
+      kind: PodDisruptionBudget
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/minAvailable
+        value: 2
+
+  # Ingress: domain production (public)
+  - target:
+      kind: Ingress
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/rules/0/host
+        value: demo-app.example.com
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: demo-app.example.com

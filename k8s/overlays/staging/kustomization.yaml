@@ -1,0 +1,86 @@
+# ============================================
+# KUSTOMIZE OVERLAY - STAGING Environment
+# ============================================
+# Staging (UAT) - moi truong GAN GIONG PRODUCTION nhat.
+# Muc dich: QA/PM/Stakeholders verify truoc khi len prod.
+# - Auto deploy khi merge vao branch main
+# - Resources vua phai
+# - HA co ban (2 replicas)
+# - Data co the la ban sao cua production
+#
+# Lenh: kubectl apply -k k8s/overlays/staging
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+namePrefix: staging-
+namespace: demo-app-staging
+
+commonLabels:
+  environment: staging
+  tier: non-production
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - APP_ENV=staging
+      - LOG_LEVEL=info
+      - APP_VERSION=0.0.0-rc
+      - DB_HOST=postgres-staging.database.svc.cluster.local
+      - REDIS_HOST=redis-staging.database.svc.cluster.local
+
+patches:
+  # 2 replicas - test HA behavior
+  - target:
+      kind: Deployment
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+
+  # HPA: scale nho hon prod
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 5
+
+  # PDB: toi thieu 1 pod available
+  - target:
+      kind: PodDisruptionBudget
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/minAvailable
+        value: 1
+
+  # Ingress: domain staging
+  - target:
+      kind: Ingress
+      name: demo-app
+    patch: |
+      - op: replace
+        path: /spec/rules/0/host
+        value: staging.demo-app.internal
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: staging.demo-app.internal

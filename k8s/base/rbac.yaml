@@ -1,0 +1,123 @@
+# ============================================
+# RBAC - Role-Based Access Control
+# ============================================
+# RBAC kiểm soát AI được làm GÌ trong cluster.
+#
+# 4 resources chính:
+# 1. ServiceAccount: "Tài khoản" cho Pod/app
+# 2. Role: Danh sách quyền trong 1 NAMESPACE
+# 3. ClusterRole: Danh sách quyền trên TOÀN CLUSTER
+# 4. RoleBinding: Gán Role cho User/ServiceAccount
+# 5. ClusterRoleBinding: Gán ClusterRole cho User/ServiceAccount
+#
+# Nguyên tắc: LEAST PRIVILEGE - chỉ cấp đúng quyền cần thiết!
+#
+# Lệnh:
+# kubectl get serviceaccount -n demo-app
+# kubectl get role -n demo-app
+# kubectl get rolebinding -n demo-app
+# kubectl auth can-i list pods -n demo-app --as=system:serviceaccount:demo-app:demo-app-sa
+
+# ===== SERVICE ACCOUNT =====
+# Mỗi Pod nên có ServiceAccount riêng (không dùng default)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: demo-app-sa
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+  annotations:
+    # AWS EKS: IAM Role for Service Account (IRSA)
+    # eks.amazonaws.com/role-arn: arn:aws:iam::123456789:role/demo-app-role
+
+    # GCP GKE: Workload Identity
+    # iam.gke.io/gcp-service-account: demo-app@project.iam.gserviceaccount.com
+automountServiceAccountToken: false    # Không mount token vào Pod (security!)
+
+---
+# ===== ROLE =====
+# Quyền trong namespace demo-app
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: demo-app-role
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+rules:
+  # Cho phép đọc ConfigMaps và Secrets
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets"]
+    verbs: ["get", "list", "watch"]
+
+  # Cho phép đọc Pods (để app biết info về chính nó)
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+
+  # Cho phép tạo Events (cho logging)
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+
+---
+# ===== ROLE BINDING =====
+# Gán Role cho ServiceAccount
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: demo-app-rolebinding
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+subjects:
+  - kind: ServiceAccount
+    name: demo-app-sa
+    namespace: demo-app
+roleRef:
+  kind: Role
+  name: demo-app-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ===== RESOURCE QUOTA =====
+# Giới hạn tài nguyên cho toàn namespace
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo-app-quota
+  namespace: demo-app
+spec:
+  hard:
+    requests.cpu: "4"           # Tổng CPU requests tối đa 4 cores
+    requests.memory: "4Gi"      # Tổng Memory requests tối đa 4Gi
+    limits.cpu: "8"             # Tổng CPU limits tối đa 8 cores
+    limits.memory: "8Gi"        # Tổng Memory limits tối đa 8Gi
+    pods: "20"                  # Tối đa 20 Pod trong namespace
+    services: "10"              # Tối đa 10 Service
+    persistentvolumeclaims: "5" # Tối đa 5 PVC
+
+---
+# ===== LIMIT RANGE =====
+# Default resource limits cho Pod trong namespace
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: demo-app-limitrange
+  namespace: demo-app
+spec:
+  limits:
+    - type: Container
+      default:          # Default limits (nếu Pod không set)
+        cpu: "500m"
+        memory: "256Mi"
+      defaultRequest:   # Default requests (nếu Pod không set)
+        cpu: "100m"
+        memory: "128Mi"
+      min:              # Minimum resources
+        cpu: "50m"
+        memory: "64Mi"
+      max:              # Maximum resources
+        cpu: "2"
+        memory: "2Gi"

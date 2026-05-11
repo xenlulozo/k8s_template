@@ -1,0 +1,107 @@
+# ============================================
+# NETWORK POLICY - Firewall cho Pod
+# ============================================
+# NetworkPolicy kiểm soát traffic giữa các Pod.
+# Mặc định, TẤT CẢ Pod có thể giao tiếp với nhau (không an toàn!)
+#
+# NetworkPolicy hoạt động như firewall rules:
+# - Ingress rules: ai được GỬI traffic ĐẾN Pod
+# - Egress rules: Pod được GỬI traffic ĐẾN ĐÂU
+#
+# YÊU CẦU: CNI plugin hỗ trợ NetworkPolicy
+# - Calico, Cilium, Weave Net: HỖ TRỢ
+# - Flannel: KHÔNG hỗ trợ (mặc định trên nhiều cluster)
+#
+# Lệnh: kubectl get networkpolicy -n demo-app
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: demo-app-netpol
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+spec:
+  # Áp dụng cho Pods có label này
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app
+
+  # Kiểm soát cả Ingress và Egress
+  policyTypes:
+    - Ingress
+    - Egress
+
+  ingress:
+    # Rule 1: Cho phép traffic từ Ingress Controller
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
+
+    # Rule 2: Cho phép traffic từ Pod cùng namespace
+    - from:
+        - podSelector: {}    # Tất cả Pod trong cùng namespace
+      ports:
+        - protocol: TCP
+          port: 3000
+
+    # Rule 3: Cho phép Prometheus scrape metrics
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 3000
+
+  egress:
+    # Rule 1: Cho phép DNS queries (bắt buộc!)
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # Rule 2: Cho phép kết nối đến database
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+      ports:
+        - protocol: TCP
+          port: 5432    # PostgreSQL
+        - protocol: TCP
+          port: 3306    # MySQL
+
+    # Rule 3: Cho phép HTTPS ra ngoài (external APIs)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8        # Chặn internal network
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+
+---
+# ============================================
+# DEFAULT DENY ALL - Best practice
+# ============================================
+# Chặn tất cả traffic mặc định, chỉ cho phép theo whitelist
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: demo-app
+spec:
+  podSelector: {}    # Áp dụng cho TẤT CẢ Pod trong namespace
+  policyTypes:
+    - Ingress
+    - Egress

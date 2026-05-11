@@ -1,0 +1,72 @@
+# ============================================
+# HELM VALUES - BETA Environment
+# ============================================
+# File nay override values.yaml mac dinh cho BETA.
+# Jenkins su dung: helm upgrade --values helm/env-values/beta.yaml
+#
+# BETA la moi truong noi bo, developer tu test.
+# - Resources thap
+# - Debug logging
+# - Khong can HA
+# - Internal domain
+
+replicaCount: 1
+
+image:
+  pullPolicy: Always    # Beta luon pull image moi nhat
+
+env:
+  APP_NAME: "k8s-demo-app"
+  APP_ENV: "beta"
+  LOG_LEVEL: "debug"
+  NODE_ENV: "development"
+  # Database beta (tach rieng, KHONG dung chung voi prod!)
+  DB_HOST: "postgres-beta.database.svc.cluster.local"
+  DB_PORT: "5432"
+  DB_NAME: "demo_beta"
+  REDIS_HOST: "redis-beta.database.svc.cluster.local"
+  REDIS_PORT: "6379"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+# Tat autoscaling cho beta
+autoscaling:
+  enabled: false
+
+# Tat PDB
+podDisruptionBudget:
+  enabled: false
+
+# Ingress: internal domain
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+  hosts:
+    - host: beta.demo-app.internal
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []    # Khong can SSL cho beta internal
+
+# Giam security context cho debug de hon
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false    # Cho phep ghi file (debug)
+  capabilities:
+    drop:
+      - ALL
+
+# Service: NodePort de developer truy cap truc tiep
+service:
+  type: NodePort
+  port: 80
+  targetPort: 3000
+  nodePort: 30080

@@ -1,0 +1,34 @@
+# ============================================
+# PDB - Pod Disruption Budget
+# ============================================
+# PDB đảm bảo luôn có đủ Pod running khi có disruption:
+# - Node maintenance / drain
+# - Cluster autoscaler scale down nodes
+# - kubectl drain
+#
+# KHÔNG bảo vệ khỏi: Pod crash, OOMKilled, v.v.
+#
+# Có 2 cách set:
+# 1. minAvailable: số Pod TỐI THIỂU phải running
+# 2. maxUnavailable: số Pod TỐI ĐA được unavailable
+# (Chỉ dùng 1 trong 2, không dùng cả 2)
+#
+# Lệnh: kubectl get pdb -n demo-app
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: demo-app
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+spec:
+  # Cách 1: Luôn có ít nhất 2 Pod running
+  minAvailable: 2
+
+  # Cách 2: Tối đa 1 Pod bị unavailable cùng lúc
+  # maxUnavailable: 1
+
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app

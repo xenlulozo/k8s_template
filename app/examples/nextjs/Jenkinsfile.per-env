@@ -1,0 +1,115 @@
+// ============================================
+// CACH 1: Build image RIENG cho moi env
+// ============================================
+// Pipeline build 3 images khac nhau, moi image co
+// NEXT_PUBLIC_* rieng.
+
+pipeline {
+    agent none
+    environment {
+        REGISTRY  = 'registry.example.com'
+        IMAGE     = 'my-nextjs-app'
+        GIT_SHA   = "${env.GIT_COMMIT?.take(8) ?: 'latest'}"
+    }
+
+    stages {
+        stage('Test') {
+            agent { label 'nodejs' }
+            steps {
+                dir('app') {
+                    sh 'npm ci && npm test'
+                }
+            }
+        }
+
+        // Build RIENG cho tung env
+        stage('Build Images') {
+            parallel {
+                stage('Build BETA') {
+                    agent { label 'docker' }
+                    steps {
+                        sh """
+                            docker build \\
+                                --build-arg NEXT_PUBLIC_API_URL=https://beta-api.internal/v1 \\
+                                --build-arg NEXT_PUBLIC_GA_ID= \\
+                                --build-arg NEXT_PUBLIC_APP_ENV=beta \\
+                                -t ${REGISTRY}/${IMAGE}:${GIT_SHA}-beta \\
+                                -f app/Dockerfile.per-env app/
+                        """
+                    }
+                }
+                stage('Build STAGING') {
+                    agent { label 'docker' }
+                    steps {
+                        sh """
+                            docker build \\
+                                --build-arg NEXT_PUBLIC_API_URL=https://staging-api.internal/v1 \\
+                                --build-arg NEXT_PUBLIC_GA_ID= \\
+                                --build-arg NEXT_PUBLIC_APP_ENV=staging \\
+                                -t ${REGISTRY}/${IMAGE}:${GIT_SHA}-staging \\
+                                -f app/Dockerfile.per-env app/
+                        """
+                    }
+                }
+                stage('Build PROD') {
+                    agent { label 'docker' }
+                    steps {
+                        sh """
+                            docker build \\
+                                --build-arg NEXT_PUBLIC_API_URL=https://api.example.com/v1 \\
+                                --build-arg NEXT_PUBLIC_GA_ID=G-XXXXXXX \\
+                                --build-arg NEXT_PUBLIC_APP_ENV=production \\
+                                -t ${REGISTRY}/${IMAGE}:${GIT_SHA}-prod \\
+                                -f app/Dockerfile.per-env app/
+                        """
+                    }
+                }
+            }
+        }
+
+        // Deploy BETA voi image:xxx-beta
+        stage('Deploy BETA') {
+            agent { label 'k8s-deploy' }
+            steps {
+                sh """
+                    helm upgrade --install my-app ./helm/demo-app \\
+                        -n my-app-beta \\
+                        -f helm/env-values/beta.yaml \\
+                        --set image.tag=${GIT_SHA}-beta \\
+                        --wait --atomic
+                """
+            }
+        }
+
+        // Deploy STAGING voi image:xxx-staging
+        stage('Deploy STAGING') {
+            when { branch 'main' }
+            agent { label 'k8s-deploy' }
+            steps {
+                sh """
+                    helm upgrade --install my-app ./helm/demo-app \\
+                        -n my-app-staging \\
+                        -f helm/env-values/staging.yaml \\
+                        --set image.tag=${GIT_SHA}-staging \\
+                        --wait --atomic
+                """
+            }
+        }
+
+        // Deploy PROD voi image:xxx-prod
+        stage('Deploy PROD') {
+            when { branch 'main' }
+            agent { label 'k8s-deploy' }
+            steps {
+                input message: 'Deploy to PRODUCTION?', submitter: 'admin,tech-lead'
+                sh """
+                    helm upgrade --install my-app ./helm/demo-app \\
+                        -n my-app-prod \\
+                        -f helm/env-values/prod.yaml \\
+                        --set image.tag=${GIT_SHA}-prod \\
+                        --wait --atomic
+                """
+            }
+        }
+    }
+}

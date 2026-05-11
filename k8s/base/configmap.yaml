@@ -1,0 +1,41 @@
+# ============================================
+# CONFIGMAP - Lưu trữ cấu hình (non-sensitive)
+# ============================================
+# ConfigMap lưu các config KHÔNG BÍ MẬT dưới dạng key-value.
+# Ưu điểm so với hardcode trong code:
+# - Thay đổi config mà không cần rebuild Docker image
+# - Dùng chung config cho nhiều Pod
+# - Quản lý config theo từng environment (dev/staging/prod)
+#
+# Cách inject vào Pod:
+# 1. Environment variables (env hoặc envFrom)
+# 2. Volume mount (mount thành file trong container)
+#
+# Lệnh: kubectl get configmap -n demo-app
+# Xem:  kubectl describe configmap app-config -n demo-app
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/component: config
+data:
+  # Key-value pairs - sẽ thành environment variables
+  APP_NAME: "k8s-demo-app"
+  APP_ENV: "production"
+  APP_VERSION: "1.0.0"
+  LOG_LEVEL: "info"
+  PORT: "3000"
+
+  # Có thể lưu cả file config
+  # nginx.conf sẽ được mount thành file /etc/nginx/nginx.conf
+  nginx.conf: |
+    server {
+      listen 80;
+      location / {
+        proxy_pass http://localhost:3000;
+      }
+    }

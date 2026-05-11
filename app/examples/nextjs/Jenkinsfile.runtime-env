@@ -1,0 +1,91 @@
+// ============================================
+// CACH 2: Build 1 image, inject env luc runtime
+// ============================================
+// Chi build 1 LAN → 1 image duy nhat cho tat ca env.
+// Env duoc inject tu K8s ConfigMap khi container start.
+//
+// DAY LA CACH RECOMMENDED cho production!
+
+pipeline {
+    agent none
+    environment {
+        REGISTRY  = 'registry.example.com'
+        IMAGE     = 'my-nextjs-app'
+        GIT_SHA   = "${env.GIT_COMMIT?.take(8) ?: 'latest'}"
+    }
+
+    stages {
+        stage('Test') {
+            agent { label 'nodejs' }
+            steps {
+                dir('app') {
+                    sh 'npm ci && npm test'
+                }
+            }
+        }
+
+        // Build chi 1 LAN duy nhat!
+        stage('Build & Push') {
+            agent { label 'docker' }
+            steps {
+                sh """
+                    docker build \\
+                        -t ${REGISTRY}/${IMAGE}:${GIT_SHA} \\
+                        -f app/Dockerfile.runtime-env app/
+                    docker push ${REGISTRY}/${IMAGE}:${GIT_SHA}
+                """
+                // Image nay co PLACEHOLDER, chua co env that
+                // Env se duoc inject tu K8s ConfigMap luc start
+            }
+        }
+
+        // CUNG 1 IMAGE cho ca 3 env!
+        stage('Deploy BETA') {
+            agent { label 'k8s-deploy' }
+            steps {
+                sh """
+                    helm upgrade --install my-app ./helm/demo-app \\
+                        -n my-app-beta \\
+                        -f helm/env-values/beta.yaml \\
+                        --set image.tag=${GIT_SHA} \\
+                        --wait --atomic
+                """
+                // K8s ConfigMap se inject:
+                // NEXT_PUBLIC_API_URL=https://beta-api.internal/v1
+                // entrypoint.sh se replace placeholder trong JS files
+            }
+        }
+
+        stage('Deploy STAGING') {
+            when { branch 'main' }
+            agent { label 'k8s-deploy' }
+            steps {
+                sh """
+                    helm upgrade --install my-app ./helm/demo-app \\
+                        -n my-app-staging \\
+                        -f helm/env-values/staging.yaml \\
+                        --set image.tag=${GIT_SHA} \\
+                        --wait --atomic
+                """
+                // CUNG IMAGE, nhung ConfigMap khac → env khac
+            }
+        }
+
+        stage('Deploy PROD') {
+            when { branch 'main' }
+            agent { label 'k8s-deploy' }
+            steps {
+                input message: 'Deploy to PRODUCTION?', submitter: 'admin,tech-lead'
+                sh """
+                    helm upgrade --install my-app ./helm/demo-app \\
+                        -n my-app-prod \\
+                        -f helm/env-values/prod.yaml \\
+                        --set image.tag=${GIT_SHA} \\
+                        --wait --atomic
+                """
+                // CUNG IMAGE, chi khac ConfigMap
+                // → Dam bao "cai chay o prod = cai da test o staging"
+            }
+        }
+    }
+}

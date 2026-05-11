@@ -1,0 +1,63 @@
+# ============================================
+# SERVICE - Expose Pod ra bên ngoài cluster
+# ============================================
+# Service tạo một stable endpoint (IP + DNS) cho nhóm Pods.
+# Vì Pod có thể bị restart, thay đổi IP bất cứ lúc nào,
+# Service đảm bảo traffic luôn đến đúng nơi.
+#
+# Các loại Service:
+# 1. ClusterIP (default): Chỉ truy cập được TRONG cluster
+# 2. NodePort: Mở port trên MỌI node (range 30000-32767)
+# 3. LoadBalancer: Tạo Load Balancer từ cloud provider (AWS ELB, GCP LB...)
+# 4. ExternalName: Map đến external DNS name
+#
+# DNS trong cluster: <service-name>.<namespace>.svc.cluster.local
+# Ví dụ: demo-app.demo-app.svc.cluster.local
+#
+# Lệnh: kubectl get svc -n demo-app
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-app
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/component: backend
+spec:
+  # ClusterIP: chỉ truy cập nội bộ cluster
+  # Dùng kèm Ingress để expose ra ngoài
+  type: ClusterIP
+
+  # Selector: Service route traffic đến Pods có labels này
+  selector:
+    app.kubernetes.io/name: demo-app
+
+  ports:
+    - name: http
+      port: 80            # Port của Service (các service khác gọi vào port này)
+      targetPort: http    # Port trên container (tham chiếu tên port trong Deployment)
+      protocol: TCP
+
+---
+# ============================================
+# SERVICE - NodePort (để test trên local/minikube)
+# ============================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-app-nodeport
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/component: backend
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: demo-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30080     # Truy cập qua http://<node-ip>:30080
+      protocol: TCP
